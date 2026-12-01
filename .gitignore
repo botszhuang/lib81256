@@ -1,0 +1,17 @@
+bk/
+lib/
+obj/
+llvm-bin/
+exe/
+venv/
+output/
+test/
+bindings.inc
+*.png
+*.inc
+*.msh
+*.txt
+*.log
+mis/
+*__pycache__*
+
