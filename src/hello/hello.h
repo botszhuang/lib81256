@@ -12,7 +12,7 @@
 #include <castxml_bypass.h>
 
 namespace py_entry {
-    void hello ( char * Name ) ;
+    void hello ( const char * Name ) ;
 }
 
 #endif

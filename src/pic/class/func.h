@@ -1,16 +1,17 @@
 #ifndef PIC_FUNC_H
 #define PIC_FUNC_H
 
-#include "class.h"
 #include <atomic>
 #include <cstddef>
 #include <cuda.h>
 #include <mutex>
 #include <stdexcept>
 #include <string>
-#include <ctime>
+#include <utility>
 #include "tool/tool.h"
 
+template <typename T1>
+class doggo_pipi;
 
 namespace pic_func {
 
@@ -19,13 +20,13 @@ struct AsyncPrintStatus {
     std::mutex mtx;
     std::string file_path;
     std::string tag;
-    size_t step_index = 0;
+    std::size_t step_index = 0;
     std::string reason;
 
     void record_error(
         std::string path,
         std::string field_tag,
-        size_t step_idx,
+        std::size_t step_idx,
         std::string err_reason
     ) noexcept {
         bool expected = false;
@@ -37,7 +38,6 @@ struct AsyncPrintStatus {
                 step_index = step_idx;
                 reason     = std::move(err_reason);
             } catch (...) {
-                // Callback thread must never throw across the CUDA C ABI boundary
             }
         }
     }
@@ -57,38 +57,29 @@ struct AsyncPrintStatus {
 
 template <typename T1>
 bool print_to_file(
-    const T1 *X_array,
-    const char *f_name,
-    size_t count,
+    const T1* data,
+    const char* file_path,
+    std::size_t count,
     unsigned int dim,
-    std::string &err_out
+    std::string& err_out
 ) noexcept;
 
 template <typename T1>
-void printInput(Pic<T1> &g0);
-
-template <typename T1>
-void print_nodes_reordered(const Pic<T1> &g0);
-
-template <typename T1>
-void print_triangles_reordered(const Pic<T1> &g0);
-
-template <typename T1>
-void print_edges_reordered(const Pic<T1> &g0);
+void printInput(doggo_pipi<T1>& g0);
 
 template <typename T1>
 struct Payload {
-    Pic<T1> *g0;
-    T1 *data;
+    doggo_pipi<T1>* g0;
+    T1* data;
     std::string tag;
-    const size_t index;
-    size_t count = 0;
+    const std::size_t index;
+    std::size_t count = 0;
     unsigned int dim = 0;
-    AsyncPrintStatus *io_status = nullptr;
+    AsyncPrintStatus* io_status = nullptr;
 };
 
 template <typename T1>
-void CUDA_CB print_host_func(void* userData) noexcept;
+void CUDA_CB print_host_func(void* user_data) noexcept;
 
 } // namespace pic_func
 

@@ -1,43 +1,55 @@
 #include "loop.h"
 #include "mapToLLVMtype.h"
+#include "toolkit/select_type.h"
 #include <algorithm>
 #include <cstddef>
 #include <functional>
-#include <llvm/IR/Value.h>
+
 
 namespace codegen::loop {
 
-    inline auto xx_gid(llvm::Module * m, llvm::Type * intTy, vars * c0) {
+    inline auto xx_gid(llvm::Module * m, vars * c0) {
+        const size_t total_xx = static_cast<size_t>(c0->threads_per_block[0]) * c0->blocks_per_grid[0];
+
         GPUArchitecture local_gpu(m->getTargetTriple().str());
+        auto *raw_bid = get_blockId_x(c0->b, local_gpu);
+        auto *raw_tid = get_threadId_x(c0->b, local_gpu);
+        auto *intTy   = toolkit::select_int_type(c0->b.getContext(), raw_bid, total_xx);
 
-        auto bid_32 = get_blockId_x(c0->b, local_gpu);
-        auto tid_32 = get_threadId_x(c0->b, local_gpu);
+        auto *bid = toolkit::cast_index(c0->b, raw_bid, intTy, "bid_x");
+        auto *tid = toolkit::cast_index(c0->b, raw_tid, intTy, "tid_x");
 
-        auto threads_per_block = llvm::ConstantInt::get(intTy, c0->threads_per_block[0]);
-        auto gid_32_tmp = c0->b.CreateMul(bid_32, threads_per_block);
-        auto gid_32 = c0->b.CreateAdd(gid_32_tmp, tid_32, "global_id");
+        auto *threads_per_block = llvm::ConstantInt::get(intTy, c0->threads_per_block[0]);
+        auto *gid_tmp           = c0->b.CreateMul(bid, threads_per_block);
+        auto *gid               = c0->b.CreateAdd(gid_tmp, tid, "global_id");
 
-        size_t total_xx = static_cast<size_t>(c0->threads_per_block[0]) * c0->blocks_per_grid[0];
-        return std::make_pair(gid_32, total_xx);
+        return std::make_pair(gid, total_xx);
     }
 
-    inline auto xxz_gid(llvm::Module * m, llvm::Type * intTy, vars * c0) {
+    inline auto xxz_gid(llvm::Module * m, vars * c0) {
+        const size_t total_xxz = static_cast<size_t>(c0->threads_per_block[0])
+                               * c0->blocks_per_grid[0]
+                               * c0->threads_per_block[2];
+
         GPUArchitecture local_gpu(m->getTargetTriple().str());
+        auto *raw_bid  = get_blockId_x(c0->b, local_gpu);
+        auto *raw_tid  = get_threadId_x(c0->b, local_gpu);
+        auto *raw_tidz = get_threadId_z(c0->b, local_gpu);
+        auto *intTy    = toolkit::select_int_type(c0->b.getContext(), raw_bid, total_xxz);
 
-        auto bid_32 = get_blockId_x(c0->b, local_gpu);
-        auto tid_32 = get_threadId_x(c0->b, local_gpu);
-        auto tid_z  = get_threadId_z(c0->b, local_gpu);
+        auto *bid  = toolkit::cast_index(c0->b, raw_bid,  intTy, "bid_x");
+        auto *tid  = toolkit::cast_index(c0->b, raw_tid,  intTy, "tid_x");
+        auto *tidz = toolkit::cast_index(c0->b, raw_tidz, intTy, "tid_z");
 
-        auto threads_per_block = llvm::ConstantInt::get(intTy, c0->threads_per_block[0]);
-        auto threads_z_val     = llvm::ConstantInt::get(intTy, c0->threads_per_block[2]);
+        auto *threads_per_block = llvm::ConstantInt::get(intTy, c0->threads_per_block[0]);
+        auto *threads_z_val     = llvm::ConstantInt::get(intTy, c0->threads_per_block[2]);
 
-        auto bid_bdz      = c0->b.CreateMul(bid_32, threads_z_val);
-        auto bid_bdz_tidz = c0->b.CreateAdd(bid_bdz, tid_z);
-        auto gid_32_tmp   = c0->b.CreateMul(bid_bdz_tidz, threads_per_block);
-        auto gid_32       = c0->b.CreateAdd(gid_32_tmp, tid_32, "global_id");
+        auto *bid_bdz      = c0->b.CreateMul(bid, threads_z_val);
+        auto *bid_bdz_tidz = c0->b.CreateAdd(bid_bdz, tidz);
+        auto *gid_tmp      = c0->b.CreateMul(bid_bdz_tidz, threads_per_block);
+        auto *gid          = c0->b.CreateAdd(gid_tmp, tid, "global_id");
 
-        size_t total_xxz = static_cast<size_t>(c0->threads_per_block[0]) * c0->blocks_per_grid[0] * c0->threads_per_block[2];
-        return std::make_pair(gid_32, total_xxz);
+        return std::make_pair(gid, total_xxz);
     }
 
     inline llvm::PHINode* default_loop_builder(
@@ -47,8 +59,8 @@ namespace codegen::loop {
         llvm::Value * start_index,
         llvm::Value * stride
     ) {
-        auto &ctx = b.GetInsertBlock()->getContext();
-        auto func = b.GetInsertBlock()->getParent();
+        auto &ctx   = b.GetInsertBlock()->getContext();
+        auto func   = b.GetInsertBlock()->getParent();
         auto L_PRED = b.GetInsertBlock();
 
         auto L_COND = llvm::BasicBlock::Create(ctx, "cond", func);
@@ -57,7 +69,7 @@ namespace codegen::loop {
 
         b.CreateBr(L_COND);
         b.SetInsertPoint(L_COND);
-        auto indexType = start_index->getType();
+        auto indexType     = start_index->getType();
         auto current_index = b.CreatePHI(indexType, 2, "loop_index");
 
         auto loop_cond = b.CreateICmpULT(current_index, N_end, "is_valid_loop_index");
@@ -66,7 +78,7 @@ namespace codegen::loop {
         b.SetInsertPoint(L_BODY);
         kernel_body_func(b, current_index);
         auto current_body_end = b.GetInsertBlock();
-        auto updated_index = b.CreateAdd(current_index, stride, "next_loop_index");
+        auto updated_index    = b.CreateAdd(current_index, stride, "next_loop_index");
         b.CreateBr(L_COND);
 
         current_index->addIncoming(start_index, L_PRED);
@@ -129,41 +141,41 @@ namespace codegen::loop {
         auto * func = bb->getParent();
         auto * m    = func->getParent();
 
-        auto int32Ty = llvm::Type::getInt32Ty(ctx);
-
         auto [gid_raw, stride_host] = (c0->threads_per_block[2] > 1)
-            ? xxz_gid(m, int32Ty, c0)
-            : xx_gid(m, int32Ty, c0);
+            ? xxz_gid(m, c0)
+            : xx_gid(m, c0);
 
-        const size_t block_x = std::max<size_t>(1, c0->threads_per_block[0]);
+        const size_t block_x   = std::max<size_t>(1, c0->threads_per_block[0]);
         const size_t aligned_N = ((c0->N_particle + block_x - 1) / block_x) * block_x;
 
-        const size_t upper_limit = c0->sync_per_iter ? aligned_N : c0->N_particle;
-        const size_t max_bound   = (upper_limit > UINT32_MAX - stride_host)
+        const myUint unroll_N      = (c0->unroll_N == 0) ? 1u : c0->unroll_N;
+        const size_t unroll_factor = c0->sync_per_iter ? 1 : static_cast<size_t>(unroll_N);
+        const size_t max_step      = (stride_host > UINT64_MAX / unroll_factor)
             ? UINT64_MAX
-            : (upper_limit + stride_host);
+            : (stride_host * unroll_factor);
 
-        llvm::Type * indexType = (max_bound <= UINT32_MAX)
-            ? llvm::Type::getInt32Ty(ctx)
-            : llvm::Type::getInt64Ty(ctx);
+        const size_t upper_limit = c0->sync_per_iter ? aligned_N : c0->N_particle;
+        const size_t max_bound   = (upper_limit > UINT64_MAX - max_step)
+            ? UINT64_MAX
+            : (upper_limit + max_step);
 
-        llvm::Value * gid = (indexType == int32Ty)
-            ? gid_raw
-            : c0->b.CreateZExt(gid_raw, indexType, "global_id");
+        llvm::Type * indexType = toolkit::select_int_type(ctx, gid_raw, max_bound);
 
-        const myUint unroll_N = (c0->unroll_N == 0) ? 1u : c0->unroll_N;
-        const bool needs_rest = (unroll_N > 1) || (stride_host == 0) || ((c0->N_particle % stride_host) != 0);
-        auto N_particle_val = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(c0->N_particle));
+        llvm::Value * gid = toolkit::cast_index(c0->b, gid_raw, indexType, "global_id");
 
-        auto stride = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(stride_host));
-        auto unroll_N_val = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(unroll_N));
-        auto chunk_stride = c0->b.CreateMul(stride, unroll_N_val, "chunk_stride");
-        auto unroll_minus_one = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(unroll_N - 1));
+        // unroll_N == 1 時主迴圈已精準涵蓋 [0, N_particle)，無需重複生成第二份 Remainder 迴圈 IR
+        const bool needs_rest = (unroll_N > 1);
+        auto N_particle_val   = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(c0->N_particle));
+
+        auto stride            = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(stride_host));
+        auto unroll_N_val      = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(unroll_N));
+        auto chunk_stride      = c0->b.CreateMul(stride, unroll_N_val, "chunk_stride");
+        auto unroll_minus_one  = llvm::ConstantInt::get(indexType, static_cast<uint64_t>(unroll_N - 1));
         auto max_unroll_offset = c0->b.CreateMul(stride, unroll_minus_one);
 
-        auto cmp_safe = c0->b.CreateICmpUGT(N_particle_val, max_unroll_offset);
-        auto sub_val  = c0->b.CreateSub(N_particle_val, max_unroll_offset);
-        auto zero_val = llvm::ConstantInt::get(indexType, 0);
+        auto cmp_safe      = c0->b.CreateICmpUGT(N_particle_val, max_unroll_offset);
+        auto sub_val       = c0->b.CreateSub(N_particle_val, max_unroll_offset);
+        auto zero_val      = llvm::ConstantInt::get(indexType, 0);
         auto safe_main_end = c0->b.CreateSelect(cmp_safe, sub_val, zero_val, "safe_main_N_end");
 
         return codegen_paramters_struct{
@@ -184,9 +196,9 @@ namespace codegen::loop {
         if (c0->prologue_func) { c0->prologue_func(c0->b); }
 
         if (c0->sync_per_iter) {
-            const size_t block_x = std::max<size_t>(1, c0->threads_per_block[0]);
+            const size_t block_x   = std::max<size_t>(1, c0->threads_per_block[0]);
             const size_t aligned_N = ((c0->N_particle + block_x - 1) / block_x) * block_x;
-            auto *N_aligned_val = llvm::ConstantInt::get(a.indexType, static_cast<uint64_t>(aligned_N));
+            auto *N_aligned_val    = llvm::ConstantInt::get(a.indexType, static_cast<uint64_t>(aligned_N));
 
             aligned_sync_loop_builder(
                 c0->b,

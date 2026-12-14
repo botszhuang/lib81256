@@ -12,7 +12,10 @@ inline void eventCreate(CUevent &event, unsigned int flags = CU_EVENT_DEFAULT) {
     CHECK_CUDA(cuEventCreate(&event, flags));
 }
 inline void eventDestroy(CUevent &event) {
-    CHECK_CUDA(cuEventDestroy(event));
+    if (event) {
+        CHECK_CUDA(cuEventDestroy(event));
+        event = nullptr;
+    }
 }
 inline void eventRecord(CUevent &event, CUstream stream = 0) {
     CHECK_CUDA(cuEventRecord(event, stream));
@@ -26,7 +29,10 @@ inline void streamCreate(CUstream &stream, unsigned int flags = CU_STREAM_DEFAUL
     CHECK_CUDA(cuStreamCreate(&stream, flags));
 }
 inline void streamDestroy(CUstream &stream) {
-    CHECK_CUDA(cuStreamDestroy(stream));
+    if (stream) {
+        CHECK_CUDA(cuStreamDestroy(stream));
+        stream = nullptr;
+    }
 }
 inline void streamWaitEvent(CUstream &stream, CUevent &event, unsigned int flags = 0) {
     CHECK_CUDA(cuStreamWaitEvent(stream, event, flags));

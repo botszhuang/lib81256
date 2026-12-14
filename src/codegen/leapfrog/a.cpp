@@ -14,10 +14,9 @@ typedef struct {
 inline void a_x_func ( llvm::IRBuilder<> &b , a_x_struct *a , llvm::Value * index ){
     auto in_X_ptr = b.CreateGEP ( a->vecTy, a->global_in_X_ptr , index , "current_in_X") ;
     auto in_X = b.CreateLoad( a->vecTy, in_X_ptr , "x_vec") ;
-    (void)in_X;
 
-    auto *vecType = llvm::cast<llvm::VectorType>(a->vecTy);
-    auto update_A = llvm::Constant::getNullValue(vecType);
+    auto neg_X = b.CreateFSub( a->zeroFP, in_X, "neg_x" );
+    auto update_A = b.CreateFMul( a->scalar_0_5, neg_X, "update_a" );
 
     auto out_A_ptr = b.CreateGEP(a->vecTy, a->global_out_A_ptr , index, "out_A" );
     b.CreateStore( update_A , out_A_ptr);

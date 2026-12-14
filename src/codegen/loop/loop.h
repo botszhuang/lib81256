@@ -4,9 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <llvm/IR/Value.h>
 #include "llvm_ir.h"
 #include "type_macro.h"
+#include "unroll.h"
 
 namespace codegen::loop {
 
@@ -34,10 +34,6 @@ namespace codegen::loop {
         myUint unroll_N;
     };
 
-    using func2Ty = std::function<void(llvm::IRBuilder<>&, llvm::Value*)>;
-    using func3Ty = std::function<llvm::Value*(llvm::IRBuilder<>&, llvm::Value*, llvm::Value*)>;
-    func2Ty unroll_func(llvm::Value * stride, llvm::Type * indexType, myUint unroll_N, func2Ty body);
-    func3Ty unroll_func(llvm::Value * stride, llvm::Type * indexType, myUint unroll_N, func3Ty body);
     codegen_paramters_struct parameters(vars * c0);
     void codegen(vars * c0, llvm::BasicBlock * L_ENTRY);
     void codegen(vars * c0);

@@ -13,10 +13,20 @@
 #include "memAlloc.h"
 #include "memSet.h"
 #include "meta_data.h"
+#include "DeviceGetAttribute.h"
+#include "FuncGetAttribute.h"
+#include "suggested_thread_and_block_N.h"
 
-inline void init_and_zero_devptr(auto &dptr, size_t bytes) {
-    api::memAlloc(&dptr, bytes);
-    api::memsetZero(dptr, bytes);
+namespace api {
+    inline void init_and_zero_devptr(auto &dptr, size_t bytes) {
+        api::memAlloc(&dptr, bytes);
+        api::memsetZero(dptr, bytes);
+    }
+
+    inline void init_and_zero_devptr(auto &dptr, size_t bytes, CUstream stream) {
+        api::memAlloc(&dptr, bytes);
+        api::memsetZero(dptr, bytes, stream);
+    }
 }
 
 #endif // API_H

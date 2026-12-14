@@ -18,7 +18,6 @@ inline double two_times_tri_area(
     return std::abs((px - x1) * (py - y2) - (py - y1) * (px - x2));
 }
 
-
 template <typename T1>
 void validate_particle_step_size(
     const std::vector<T1>& X,
@@ -31,12 +30,13 @@ void validate_particle_step_size(
     const std::vector<size_t>& triangle_nodes,
     const std::vector<T1>& nodes,
     double in_cell_eps,
-    double padding_ratio
+    double padding_ratio,
+    const std::string& message
 ) {
     if (!(dt > T1(0)) || !std::isfinite(dt)) {
         throw std::runtime_error("CFL Validation Error: sim.dt must be finite and > 0.");
     }
-    if (triangle_nodes.empty()) {
+    if (triangle_nodes.empty() || particle_number == 0) {
         return;
     }
     if (dimension < 2) {
@@ -168,22 +168,29 @@ void validate_particle_step_size(
         }
     }
 
+    const char* title = message.empty() ? "Particle step validation" : message.c_str();
     std::printf(
-        "[Pass] Local CFL check passed (%zu particles): peak step/limit = %.2f%% "
-        "(particle #%zu in tri #%zu: step=%.4e < local_min_edge_limit=%.4e).\n",
-        particle_number, peak_ratio * 100.0, peak_particle, peak_cell, peak_step, peak_limit
+        "[Pass] %s\n"
+        "       Local CFL check  : %zu particles\n"
+        "       Peak step/limit  : %.2f%% (particle #%zu in tri #%zu)\n"
+        "       Step vs. limit   : %.4e < %.4e (local min edge)\n"
+        "------------------------------------------------------------------------------\n",
+        title,
+        particle_number,
+        peak_ratio * 100.0, peak_particle, peak_cell,
+        peak_step, peak_limit
     );
 }
 
 template void validate_particle_step_size<float>(
     const std::vector<float>&, const std::vector<float>&, size_t, uint32_t, float,
     const csr_hash_class&, const vGridConfig<float>&, const std::vector<size_t>&, const std::vector<float>&,
-    double, double
+    double, double, const std::string&
 );
 template void validate_particle_step_size<double>(
     const std::vector<double>&, const std::vector<double>&, size_t, uint32_t, double,
     const csr_hash_class&, const vGridConfig<double>&, const std::vector<size_t>&, const std::vector<double>&,
-    double, double
+    double, double, const std::string&
 );
 
 } // namespace spatial_virtual_grid

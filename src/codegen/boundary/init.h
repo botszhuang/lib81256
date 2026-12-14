@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,18 @@
 #include "hash_table/spatial_virtual_grid.h"
 
 namespace codegen::boundary {
+
+    // generics.h
+    template <typename T1>
+    inline constexpr double eps_u_val   = (std::is_same_v<T1, float> ?  1.0e-5 :  1.0e-9);
+    template <typename T1>
+    inline constexpr double t_min_sec   = (std::is_same_v<T1, float> ? -1.0e-5 : -1.0e-7);
+
+    // 二次角落檢查容許極微小負值，吸收旋轉角落交點的浮點捨入誤差（第一面牆因法向內推 t 約為 -1e-3，絕不誤觸）
+    // periodic.cpp & rebounce.cpp
+    template <typename T1>
+    inline constexpr double eps_rem_val = (std::is_same_v<T1, float> ?  1.0e-4 :  1.0e-6);
+    inline constexpr double pos_nudge   = 1.0e-3;
 
     enum class LABEL : uint8_t {
         none            = 0,
@@ -37,6 +50,7 @@ namespace codegen::boundary {
         std::string func_name = "";
         myUint unroll_N = 1;
         bool enable = true;
+        llvm::Type* flagTy = nullptr;
     };
 
 } // namespace codegen::boundary

@@ -1,7 +1,7 @@
 #include "codegen/fem/update_phi/check.h"
 #include "codegen/fem/update_phi/toolkit.h"
+#include <stdexcept>
 #include <array>
-#include <bit>
 #include <cstdint>
 
 namespace codegen::fem::jacobi::update_phi::check {
@@ -11,9 +11,8 @@ namespace {
 struct check_ctx {
     llvm::Type * doubleType;
     unsigned int vector_width = 1;
-    double rtol = 1.0e-6;
-    double atol = 1.0e-12;
-    llvm::Value * b_scale_val = nullptr;
+    double max_res = 1.0e-3;
+    double omega = 1.0;
 };
 
 struct check_ir_ctx {
@@ -24,8 +23,8 @@ struct check_ir_ctx {
     llvm::Type *i32Ty;
     llvm::Align i32_align;
     unsigned int vector_width;
-    double rtol;
-    double atol;
+    double max_res;
+    double omega;
     const std::array<uint32_t, 3> &tpb;
     uint32_t threads_per_block_scal;
     loop::vars &l00;
@@ -42,10 +41,7 @@ inline llvm::Value * check_true_residual_converged(
     auto *fabs_func = llvm::Intrinsic::getOrInsertDeclaration(m, llvm::Intrinsic::fabs, {vecTy});
     auto *abs_res   = b.CreateCall(fabs_func, {total_res}, "abs_true_res");
 
-    auto *rtol_scal = llvm::ConstantFP::get(c0->doubleType, c0->rtol);
-    auto *atol_scal = llvm::ConstantFP::get(c0->doubleType, c0->atol);
-    auto *rel_scal  = b.CreateFMul(c0->b_scale_val, rtol_scal, "rel_tol_scal");
-    auto *tol_scal  = b.CreateFAdd(rel_scal, atol_scal, "tol_scal");
+    auto *tol_scal = llvm::ConstantFP::get(c0->doubleType, c0->max_res);
 
     llvm::Value *tol_vec = (c0->vector_width > 1)
         ? b.CreateVectorSplat(c0->vector_width, tol_scal)
@@ -83,7 +79,8 @@ inline llvm::Value * update_phi_and_check_true_res(
         func->getArg(static_cast<unsigned>(p::DIAG)),
         i,
         c0->doubleType,
-        c0->vector_width
+        c0->vector_width,
+        c0->omega
     );
     return check_true_residual_converged(b, c0, adv.total_res, adv.vecTy, stop_i1);
 }
@@ -98,75 +95,69 @@ inline void ir_func(check_ir_ctx &s) {
     auto *global_bb = llvm::BasicBlock::Create(ctx, "global_and", func);
     auto *end_bb    = llvm::BasicBlock::Create(ctx, "end", func);
 
-    const bool is_float   = (s.doubleType != nullptr) && s.doubleType->isFloatTy();
-    const double eff_rtol = (s.rtol > 0.0) ? s.rtol : (is_float ? 1.0e-4 : 1.0e-6);
-    const double eff_atol = (s.atol > 0.0) ? s.atol : (is_float ? 1.0e-6 : 1.0e-12);
+        const bool is_float      = (s.doubleType != nullptr) && s.doubleType->isFloatTy();
+        const double eff_max_res = (s.max_res > 0.0) ? s.max_res : (is_float ? 1.0e-4 : 1.0e-6);
 
-    auto *b_scale_ptr = func->getArg(static_cast<unsigned>(ArgOrder::B_SCALE_PTR));
-    auto *b_scale_val = b.CreateLoad(s.doubleType, b_scale_ptr, "b_scale_val");
+        check_ctx vec_ctx{
+            .doubleType   = s.doubleType,
+            .vector_width = s.vector_width,
+            .max_res      = eff_max_res,
+            .omega        = s.omega
+        };
+        check_ctx scalar_ctx{
+            .doubleType   = s.doubleType,
+            .vector_width = 1,
+            .max_res      = eff_max_res,
+            .omega        = s.omega
+        };
 
-    check_ctx vec_ctx{
-        .doubleType   = s.doubleType,
-        .vector_width = s.vector_width,
-        .rtol         = eff_rtol,
-        .atol         = eff_atol,
-        .b_scale_val  = b_scale_val
-    };
-    check_ctx scalar_ctx{
-        .doubleType   = s.doubleType,
-        .vector_width = 1,
-        .rtol         = eff_rtol,
-        .atol         = eff_atol,
-        .b_scale_val  = b_scale_val
-    };
+        auto lp = codegen::loop::parameters(&s.l00);
 
-    auto lp = codegen::loop::parameters(&s.l00);
+        auto scalar_fn = [scalar_ctx](llvm::IRBuilder<> &builder, llvm::Value *idx, llvm::Value *acc_stop) {
+            return update_phi_and_check_true_res(builder, &scalar_ctx, idx, acc_stop);
+        };
+        auto vec_fn = [vec_ctx](llvm::IRBuilder<> &builder, llvm::Value *idx, llvm::Value *acc_stop) {
+            return update_phi_and_check_true_res(builder, &vec_ctx, idx, acc_stop);
+        };
+        auto unrolled_fn = codegen::loop::unroll_func(lp.stride, lp.indexType, lp.unroll_N, vec_fn);
 
-    auto scalar_fn = [scalar_ctx](llvm::IRBuilder<> &builder, llvm::Value *idx, llvm::Value *acc_stop) {
-        return update_phi_and_check_true_res(builder, &scalar_ctx, idx, acc_stop);
-    };
-    auto vec_fn = [vec_ctx](llvm::IRBuilder<> &builder, llvm::Value *idx, llvm::Value *acc_stop) {
-        return update_phi_and_check_true_res(builder, &vec_ctx, idx, acc_stop);
-    };
-    auto unrolled_fn = codegen::loop::unroll_func(lp.stride, lp.indexType, lp.unroll_N, vec_fn);
-
-    llvm::Value *init_stop_i1 = llvm::ConstantInt::getTrue(ctx);
-    auto [main_end_phi, main_stop_i1] = detail::reduction_loop_builder(
-        b, unrolled_fn, lp.safe_main_end, lp.gid, lp.chunk_stride, init_stop_i1
-    );
-
-    llvm::Value *current_stop_i1 = main_stop_i1;
-    if (lp.needs_rest) {
-        auto [rest_end_phi, rest_stop_i1] = detail::reduction_loop_builder(
-            b, scalar_fn, lp.N_particle_val, main_end_phi, lp.stride, main_stop_i1
+        llvm::Value *init_stop_i1 = llvm::ConstantInt::getTrue(ctx);
+        auto [main_end_phi, main_stop_i1] = detail::reduction_loop_builder(
+            b, unrolled_fn, lp.safe_main_end, lp.gid, lp.chunk_stride, init_stop_i1
         );
-        (void)rest_end_phi;
-        current_stop_i1 = rest_stop_i1;
-    }
+
+        llvm::Value *current_stop_i1 = main_stop_i1;
+        if (lp.needs_rest) {
+            auto [rest_end_phi, rest_stop_i1] = detail::reduction_loop_builder(
+                b, scalar_fn, lp.N_particle_val, main_end_phi, lp.stride, main_stop_i1
+            );
+            (void)rest_end_phi;
+            current_stop_i1 = rest_stop_i1;
+        }
 
     b.CreateBr(shared_bb);
     b.SetInsertPoint(shared_bb);
 
-    GPUArchitecture gpu(m->getTargetTriple().str());
-    auto *tid = detail::compute_flat_tid(b, gpu, s.i32Ty, s.tpb);
+        GPUArchitecture gpu(m->getTargetTriple().str());
+        auto *tid = detail::compute_flat_tid(b, gpu, s.i32Ty, s.tpb);
 
-    auto *block_ok_i32 = detail::and_by_shared_memory(
-        b, tid, s.shared_stop_ptr, current_stop_i1, s.i32Ty, s.threads_per_block_scal
-    );
+        auto *block_ok_i32 = detail::and_by_shared_memory(
+            b, tid, s.shared_stop_ptr, current_stop_i1, s.i32Ty, s.threads_per_block_scal
+        );
 
-    llvm::Value *ZERO_INT = llvm::ConstantInt::get(s.i32Ty, 0);
-    auto *is_tid_0 = b.CreateICmpEQ(tid, ZERO_INT, "is_tid_0");
+        llvm::Value *ZERO_INT = llvm::ConstantInt::get(s.i32Ty, 0);
+        auto *is_tid_0 = b.CreateICmpEQ(tid, ZERO_INT, "is_tid_0");
     b.CreateCondBr(is_tid_0, global_bb, end_bb);
 
     b.SetInsertPoint(global_bb);
-    auto *global_stop_ptr = func->getArg(static_cast<unsigned>(ArgOrder::STOP_GLOBAL_PTR));
-    b.CreateAtomicRMW(
-        llvm::AtomicRMWInst::And,
-        global_stop_ptr,
-        block_ok_i32,
-        s.i32_align,
-        llvm::AtomicOrdering::Monotonic
-    );
+        auto *global_stop_ptr = func->getArg(static_cast<unsigned>(ArgOrder::STOP_GLOBAL_PTR));
+        b.CreateAtomicRMW(
+            llvm::AtomicRMWInst::And,
+            global_stop_ptr,
+            block_ok_i32,
+            s.i32_align,
+            llvm::AtomicOrdering::Monotonic
+        );
     b.CreateBr(end_bb);
 
     b.SetInsertPoint(end_bb);
@@ -176,6 +167,9 @@ inline void ir_func(check_ir_ctx &s) {
 
 void codegen(vars *c0) {
     if (c0->func_name.empty()) return;
+    if (c0->vecter_width != 1) {
+        throw std::runtime_error("FEM Jacobi check codegen error: vecter_width != 1 requires vector-strided loop support.");
+    }
 
     std::array<uint32_t, 3> tpb{};
     const uint32_t threads_per_block_scal = detail::validate_power_of_two_threads(
@@ -186,8 +180,7 @@ void codegen(vars *c0) {
     llvm::IRBuilder<> b(ctx);
 
     auto *i32Ty = llvm::Type::getInt32Ty(ctx);
-    const uint64_t elem_bytes = (c0->Wrap_N >= 8) ? static_cast<uint64_t>(c0->Wrap_N / 8) : 4;
-    const llvm::Align i32_align(std::bit_ceil(elem_bytes));
+    const llvm::Align i32_align = c0->m.getDataLayout().getABITypeAlign(i32Ty);
 
     std::vector<llvm::Type*> funcInputTys(static_cast<size_t>(ArgOrder::TOTAL), global_memory_ptr(b));
     auto *funcTy    = llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), funcInputTys, false);
@@ -223,8 +216,8 @@ void codegen(vars *c0) {
         .i32Ty                  = i32Ty,
         .i32_align              = i32_align,
         .vector_width           = c0->vecter_width,
-        .rtol                   = c0->rtol,
-        .atol                   = c0->atol,
+        .max_res                = c0->max_res,
+        .omega                  = c0->omega,
         .tpb                    = tpb,
         .threads_per_block_scal = threads_per_block_scal,
         .l00                    = l00

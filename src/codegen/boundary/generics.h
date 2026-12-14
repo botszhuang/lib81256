@@ -105,19 +105,17 @@ namespace codegen::boundary::generics {
         auto [t, u] = compute_t_and_u<T1>(b, g, e0, p0, v, w, D);
 
         // 閉區間 [-eps_u, 1 + eps_u] 涵蓋 u = 0 與 u = 1 兩端點，消除同指共用頂點的穿牆縫隙
-        constexpr double eps_u_val = std::is_same_v<T1, float> ? 1.0e-5 : 1.0e-9;
         const bool is_first_pass =
             (g->label == codegen::boundary::LABEL::periodic_init ||
              g->label == codegen::boundary::LABEL::rebounce_init);
-        // 二次角落檢查容許極微小負值 (-1e-7)，吸收旋轉角落交點的浮點捨入誤差（第一面牆因法向內推 t 約為 -1e-3，絕不誤觸）
         const double t_min_val = is_first_pass
             ? 0.0
-            : (std::is_same_v<T1, float> ? -1.0e-5 : -1.0e-7);
+            : codegen::boundary::t_min_sec<T1>;
 
         auto T_MIN_FP = llvm::ConstantFP::get(g->doubleTy, t_min_val);
         auto ONE_FP   = llvm::ConstantFP::get(g->doubleTy, 1.0);
-        auto U_MIN_FP = llvm::ConstantFP::get(g->doubleTy, -eps_u_val);
-        auto U_MAX_FP = llvm::ConstantFP::get(g->doubleTy, 1.0 + eps_u_val);
+        auto U_MIN_FP = llvm::ConstantFP::get(g->doubleTy, -(codegen::boundary::eps_u_val<T1>));
+        auto U_MAX_FP = llvm::ConstantFP::get(g->doubleTy, 1.0 + codegen::boundary::eps_u_val<T1>);
 
         auto t_ge_min = b.CreateFCmpOGE(t, T_MIN_FP, "t_ge_min");
         auto t_le_1   = b.CreateFCmpOLE(t, ONE_FP,   "t_le_1");
@@ -152,7 +150,7 @@ namespace codegen::boundary::generics {
     inline auto is_z_active(llvm::IRBuilder<>& b, func_wall_struct<T1>* g0, llvm::Value* idx_current, llvm::Value* idx_next) {
         struct GPUArchitecture gpu(b.GetInsertBlock()->getModule()->getTargetTriple().str());
         auto z_thread_id     = get_threadId_z(b, gpu);
-        auto z_thread_id_ext = b.CreateZExtOrTrunc(z_thread_id, g0->intTy, "z_thread_ext");
+        auto z_thread_id_ext = ( z_thread_id->getType() == g0->intTy ) ? z_thread_id : b.CreateZExtOrTrunc(z_thread_id, g0->intTy, "z_thread_ext");
 
         auto num_edges   = b.CreateSub(idx_next, idx_current, "num_edges");
         auto is_active_z = b.CreateICmpULT(z_thread_id_ext, num_edges, "is_active_z");
@@ -167,16 +165,12 @@ namespace codegen::boundary::generics {
 
         llvm::Value* do_check_bool = b.getTrue();
 
-        if (g->label == codegen::boundary::LABEL::periodic_second) {
-            // BP1：檢查曾於 BP0 (periodic_init=1) 或 BW0 (rebounce_init=2) 發生碰撞的粒子
+        if (g->label == codegen::boundary::LABEL::periodic_second ||
+            g->label == codegen::boundary::LABEL::rebounce_second) {
+            // 二次角落檢查 (BP1 / BW1)：檢查所有於本步前序階段曾發生碰撞 (isCross != none) 的粒子
             auto isCross_val = b.CreateLoad(i8Ty, isCross_ptr, "isCross");
             auto i8None      = llvm::ConstantInt::get(i8Ty, static_cast<uint8_t>(codegen::boundary::LABEL::none));
-            do_check_bool    = b.CreateICmpNE(isCross_val, i8None, "do_check_bp1");
-        } else if (g->label == codegen::boundary::LABEL::rebounce_second) {
-            // BW1：檢查曾於 BW0 (rebounce_init=2) 或 BP1 (periodic_second=3) 發生碰撞的粒子
-            auto isCross_val = b.CreateLoad(i8Ty, isCross_ptr, "isCross");
-            auto i8Rebounce  = llvm::ConstantInt::get(i8Ty, static_cast<uint8_t>(codegen::boundary::LABEL::rebounce_init));
-            do_check_bool    = b.CreateICmpUGE(isCross_val, i8Rebounce, "do_check_bw1");
+            do_check_bool    = b.CreateICmpNE(isCross_val, i8None, "do_check_second");
         }
 
         return std::make_tuple(do_check_bool, isCross_ptr);
@@ -229,7 +223,9 @@ namespace codegen::boundary::generics {
 
         b.SetInsertPoint(is_fist_block);
             auto shared_flag_ptr = locker::thread_private_slot_ptr(b, g0->flag_sharedArray, g0->sharedArrayTy, g0->intTy);
-            auto is_fist         = locker::try_claim_element(b, shared_flag_ptr, idx);
+            auto is_fist         = locker::try_claim_element(
+                b, shared_flag_ptr, idx, g0->sharedArrayTy->getElementType()
+            );
         b.CreateCondBr(is_fist, cross_block, merge_block);
 
         b.SetInsertPoint(cross_block);

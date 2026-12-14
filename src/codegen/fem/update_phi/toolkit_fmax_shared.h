@@ -12,7 +12,7 @@ inline llvm::Value * fmax_by_shared_memory(
     llvm::Value *shared_max_ptr,
     llvm::Value *local_max_fp,
     llvm::Type *fpType,
-    llvm::Type *i32Type,
+    llvm::Type *intTy,
     uint32_t threads_per_block_scal
 ) {
     auto *m        = b.GetInsertBlock()->getModule();
@@ -23,9 +23,9 @@ inline llvm::Value * fmax_by_shared_memory(
 
     create_block_barrier(b);
 
-    auto *zero = llvm::ConstantInt::get(i32Type, 0);
+    auto *zero = llvm::ConstantInt::get(intTy, 0);
     for (uint32_t sid = (threads_per_block_scal >> 1); sid > 0; sid >>= 1) {
-        auto *sid_val        = llvm::ConstantInt::get(i32Type, sid);
+        auto *sid_val        = llvm::ConstantInt::get(intTy, sid);
         auto *is_active      = b.CreateICmpULT(tid, sid_val, "is_active_max");
         auto *guest_idx      = b.CreateAdd(tid, sid_val, "guest_max_idx");
         auto *safe_guest_idx = b.CreateSelect(is_active, guest_idx, zero, "safe_max_idx");

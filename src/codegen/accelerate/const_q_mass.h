@@ -87,6 +87,7 @@ namespace codegen::accelerate::const_q_mass {
         myUint unroll_N;
         std::string func_name;
         T1 in_cell_eps = std::is_same_v<T1, float> ? static_cast<T1>(1.0e-4) : static_cast<T1>(1.0e-6);
+        llvm::Type * flagTy = nullptr;
     };
 
     template <typename T1>
@@ -97,6 +98,18 @@ namespace codegen::accelerate::const_q_mass {
         std::vector<arg> args;
         std::array<unsigned int, 3> blocks;
         std::array<unsigned int, 3> threads;
+
+        acc() = default;
+        acc(
+            func fn_in,
+            std::vector<arg> args_in,
+            const std::array<unsigned int, 3>& blocks_in,
+            const std::array<unsigned int, 3>& threads_in
+        )
+            : fn(std::move(fn_in))
+            , args(std::move(args_in))
+            , blocks(blocks_in)
+            , threads(threads_in) {}
 
         acc(
             CUmodule m,

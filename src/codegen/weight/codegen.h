@@ -21,8 +21,8 @@ namespace codegen::weight {
     };
 
     struct func : public codegen::DynamicFunc {
-        explicit func(CUmodule m = nullptr)
-            : codegen::DynamicFunc("weight", m) {}
+        explicit func(CUmodule m = nullptr, bool enable = true)
+            : codegen::DynamicFunc("weight", m, enable) {}
     };
 
     namespace periodic {
@@ -54,7 +54,8 @@ namespace codegen::weight {
         spatial_virtual_grid::vGridConfig<T1> config;
         std::string func_name;
         myUint unroll_N = 1;
-        T1 in_cell_eps = std::is_same_v<T1, float> ? static_cast<T1>(1.0e-4) : static_cast<T1>(1.0e-6);
+        T1 in_cell_eps = 1.0e-2;
+        llvm::Type* flagTy = nullptr;
     };
 
     template <typename T1>

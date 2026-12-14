@@ -46,7 +46,7 @@ inline void A_func(llvm::IRBuilder<> &b, var_struct<T1> *g, llvm::Value *idx) {
     );
 
     auto *raw_tid_z = get_threadId_z(b, gpu);
-    auto *z_ext     = b.CreateZExtOrTrunc(raw_tid_z, g->intTy, "z_ext");
+    auto *z_ext = ( raw_tid_z->getType() == g->intTy ) ? raw_tid_z : b.CreateZExtOrTrunc(raw_tid_z, g->intTy, "z_ext");
 
     const auto &DL    = m->getDataLayout();
     auto *intVec2     = llvm::FixedVectorType::get(g->intTy, 2);
@@ -82,10 +82,12 @@ inline void A_func(llvm::IRBuilder<> &b, var_struct<T1> *g, llvm::Value *idx) {
 
     // 3. 確保共用邊上的粒子只由一個 Z 執行緒寫入
     b.SetInsertPoint(is_first_bb);
-    auto *shared_flag_ptr_i32 = locker::thread_private_slot_ptr(
+    auto *shared_flag_ptr = locker::thread_private_slot_ptr(
         b, g->flag_sharedArray, g->sharedArrayTy, g->intTy
     );
-    auto *is_first = locker::try_claim_element(b, shared_flag_ptr_i32, idx);
+    auto *is_first = locker::try_claim_element(
+        b, shared_flag_ptr, idx, g->sharedArrayTy->getElementType()
+    );
     b.CreateCondBr(is_first, compute_acc_bb, merge_bb);
 
     // 4. Field-to-Particle 插值：A[idx] = (q / m)[idx] * cell_E[cell_id]
@@ -119,7 +121,9 @@ void codegen(var<T1> &va) {
     auto *doubleVecTy = llvm::FixedVectorType::get(doubleTy, va.dim);
 
     auto block_x_threads = va.threads_per_block[0];
-    auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(va.m, b, block_x_threads);
+    auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(
+        va.m, b, block_x_threads, va.flagTy
+    );
 
     var_struct<T1> g {
         .out_A_ptr        = func->getArg(static_cast<unsigned>(ArgOrder::A_OUT)),
@@ -154,7 +158,7 @@ void codegen(var<T1> &va) {
         },
         .prologue_func     = [g](llvm::IRBuilder<> &builder) {
             auto slot_ptr = locker::thread_private_slot_ptr(builder, g.flag_sharedArray, g.sharedArrayTy, g.intTy);
-            locker::zero_shared_flag(builder, slot_ptr);
+            locker::zero_shared_flag(builder, slot_ptr, g.sharedArrayTy->getElementType());
         },
         .sync_per_iter     = true
     };

@@ -18,7 +18,7 @@ inline void link_libdevice_internalize(llvm::Module &module) {
     std::cout << "** (Internalize) libdevice 函式庫中...\n";
     for (auto &F : module.functions()) {
         if (F.isDeclaration()) { continue; }
-        if (F.getName().ends_with("_func")) { continue; }
+        if (F.getCallingConv() == llvm::CallingConv::PTX_Kernel || F.getName().ends_with("_func")) { continue; }
         F.setLinkage(llvm::GlobalValue::InternalLinkage);
     }
     for (auto &GV : module.globals()) {
@@ -40,8 +40,13 @@ inline void remove_useless_lib(llvm::Module &module) {
     pb.registerFunctionAnalyses(fam);
     pb.registerLoopAnalyses(lam);
     pb.crossRegisterProxies(lam, fam, cgam, mam);
-    llvm::ModulePassManager mpm;
-    mpm.addPass(llvm::GlobalDCEPass());
+    
+    //llvm::ModulePassManager mpm;
+    //mpm.addPass(llvm::GlobalDCEPass());
+
+    // 啟用完整 O3 管線（含 Inliner、InstCombine、GVN、LICM 與 GlobalDCE）
+    llvm::ModulePassManager mpm = pb.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
+
     mpm.run(module, mam);
 }
 

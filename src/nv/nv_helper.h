@@ -14,8 +14,6 @@ typedef struct {
     llvm::TargetOptions options;
 } generate_ptx_parameter_Struct;
 
-inline void link_libdevice_internalize(llvm::Module &module);
-inline void remove_useless_lib(llvm::Module &module);
 void link_libdevice(llvm::Module &module, std::string libdevice_path);
 void init_ptx_generator();
 std::string ptx_generator(llvm::Module &module, const generate_ptx_parameter_Struct &targetMachineParams);

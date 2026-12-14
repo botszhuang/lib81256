@@ -1,158 +1,184 @@
-#ifndef PIC_CLASS_H 
-#define PIC_CLASS_H 
+#ifndef PIC_CLASS_H
+#define PIC_CLASS_H
 
-// C Standard Library 
-#include <cstddef> 
-#include <cstdio> 
-#include <cstdlib> 
-#include <cstdint> 
-#include <cstring> 
+// C Standard Library
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <cstring>
 
-// C++ Standard Library 
-#include <algorithm> 
-#include <array> 
-#include <string> 
-#include <typeinfo> 
-#include <utility> 
-#include <vector> 
-#include <cassert> 
+// C++ Standard Library
+#include <algorithm>
+#include <array>
+#include <string>
+#include <typeinfo>
+#include <utility>
+#include <vector>
+#include <cassert>
 
-// System / OS Headers 
-#include <sys/types.h> 
+// System / OS Headers
+#include <sys/types.h>
 
-// Project / Local Headers 
-#include <castxml_bypass.h> 
+// Project / Local Headers
+#include <castxml_bypass.h>
 #ifndef CASTXML_BYPASS
-    #include <iostream> 
-    #include "type_macro.h" 
+    #include <iostream>
+    #include "type_macro.h"
     #include <hash_table/csr_class.h>
     #include <codegen/weight/struct.h>
 #endif
 
-template <typename T1> 
-class Pic { 
-    private: 
-
+template <typename T1>
+class doggo_pipi {
+    private:
         #ifndef CASTXML_BYPASS
-            void init_periodic_node_color(
-                const std::vector<size_t>& edge_node_list,
-                std::vector<size_t>& node_pairs,
-                size_t num_total_nodes
-            );
-            void init_periodic_edge_node_list_and_shift_vectors();
-            void init_rebounce_edge_node_list();
-            void move_fixed_nodes_to_end( );
-            void validate_mesh_nodes(
-                size_t node_number,
-                uint32_t dimension,
-                const std::vector<T1>& node,
-                const std::vector<size_t>& triangle_nodes,
-                const std::vector<size_t>& global_edge
-            );
-            void check_core_and_grid_size();
-            void check_boundary_edges();
-            void check_particle_profile();
+            void init_threads_and_block();
             void set_jacobi_parameters();
-            void init_solver_and_launch_defaults();
-            void check_hash_table(const spatial_virtual_grid::vGridConfig<T1>& config);
+            bool do_compute_Q0();
         #endif
-    public: 
 
+    public:
         #ifndef CASTXML_BYPASS
-            std::vector<T1> periodic_edge_shift_vectors; 
+            std::vector<T1> periodic_edge_shift_vectors;
             std::vector<size_t> periodic_edge_node_list;
             std::vector<size_t> periodic_node_pairs;
-            csr_hash_class periodic_edge_hash; 
+            csr_hash_class periodic_edge_hash;
 
-            std::vector<size_t> rebounce_edge_node_list ; 
-            csr_hash_class rebounce_edge_hash; 
+            std::vector<size_t> rebounce_edge_node_list;
+            csr_hash_class rebounce_edge_hash;
 
-            csr_hash_class triangle_cell_hash; 
+            csr_hash_class triangle_cell_hash;
 
-            std::vector<codegen::weight::periodic::color> periodic_node_color ;
-            std::vector<std::array<unsigned int, 3>> periodic_node_color_threads;
-            std::vector<std::array<unsigned int, 3>> periodic_node_color_blocks;
+            // --- Periodic Sum (各顏色群組獨立 threads & blocks) ---
+            std::vector<codegen::weight::periodic::color> periodic_node_color;
+            std::vector<threadTy> periodic_node_color_threads;
+            std::vector<threadTy> periodic_node_color_blocks;
 
-            std::array<unsigned int, 3> threads_per_block_fem_cell_N;
-            std::array<unsigned int, 3> blocks_per_grid_fem_cell_N;
+            // --- Leapfrog (X / V / V0 共用) ---
+            threadTy threads_per_block_leapfrog;
+            threadTy blocks_per_grid_leapfrog;
 
-            std::array<unsigned int, 3> threads_per_block_node_N;
-            std::array<unsigned int, 3> blocks_per_grid_node_N;
+            // --- Accelerate (由 const_q_mass 或 A_f 寫入) ---
+            threadTy threads_per_block_acc;
+            threadTy blocks_per_grid_acc;
+
+            // --- Weight ---
+            threadTy weight_threads;
+            threadTy weight_blocks;
+
+            // --- Periodic Boundary (BP0 / BP1 各自獨立) ---
+            threadTy periodic_boundary0_threads;
+            threadTy periodic_boundary0_blocks;
+
+            threadTy periodic_boundary1_threads;
+            threadTy periodic_boundary1_blocks;
+
+            // --- Rebounce Wall Boundary (BW0 / BW1 各自獨立) ---
+            threadTy rebounce_boundary0_threads;
+            threadTy rebounce_boundary0_blocks;
+
+            threadTy rebounce_boundary1_threads;
+            threadTy rebounce_boundary1_blocks;
+
+            // --- Subtract Q0 ---
+            threadTy threads_per_block_Q0;
+            threadTy blocks_per_grid_Q0;
+
+            // --- FEM Kernels (每支 Kernel 各自擁有獨立的 threads & blocks) ---
+            threadTy threads_per_block_fem_lsm;
+            threadTy blocks_per_grid_fem_lsm;
+
+            threadTy threads_per_block_fem_diag;
+            threadTy blocks_per_grid_fem_diag;
+
+            threadTy threads_per_block_fem_v01v02;
+            threadTy blocks_per_grid_fem_v01v02;
+
+            threadTy threads_per_block_fem_E;
+            threadTy blocks_per_grid_fem_E;
+
+            threadTy threads_per_block_fem_jacobi_res;
+            threadTy blocks_per_grid_fem_jacobi_res;
+
+            threadTy threads_per_block_fem_jacobi_step;
+            threadTy blocks_per_grid_fem_jacobi_step;
+
+            threadTy threads_per_block_fem_jacobi_check;
+            threadTy blocks_per_grid_fem_jacobi_check;
 
             size_t free_node_number = 0;
             size_t fixed_node_number = 0;
 
-            std::vector<T1> q_m; 
-              
+            std::vector<T1> q_m;
+            std::vector<T1> Q_0;
+
+            bool has_background_Q0 = false;
         #endif
 
         unsigned int WARP_N = 32;
         unsigned int max_threads_z = 32;
-        unsigned int max_threads_per_block = 1024 ; // threads per block
+        unsigned int max_threads_per_block = 1024;
 
-        std::string SM_version ;
-        std::string libdevice_path ;
-        std::string output_dir ;
-        std::array<unsigned int, 3> threads; 
-        std::array<unsigned int, 3> blocks;
-        
-        std::array<unsigned int, 3> periodic_boundary_threads; 
-        std::array<unsigned int, 3> periodic_boundary_blocks;
+        std::string SM_version;
+        std::string libdevice_path;
+        std::string output_dir;
 
-        std::array<unsigned int, 3> rebounce_boundary_threads; 
-        std::array<unsigned int, 3> rebounce_boundary_blocks;   
-
-        std::array<unsigned int, 3> weight_threads; 
-        std::array<unsigned int, 3> weight_blocks; 
         std::vector<uint32_t> virtual_grid_size;
         uint32_t loop_N = 0;
         uint32_t print_interval = 5;
         uint32_t dimension = 2;
         T1 dt = static_cast<T1>(0.1);
         size_t particle_number = 0;
-        
+
         // ----- particle -----
-        std::vector<T1> X ; // ( x0,y0,x1,y1,... )
-        std::vector<T1> V ; // ( vx0,vy0,vx1,vy1,... )
-        std::vector<T1> A ; // ( ax0,ay0,ax1,ay1,... )
+        std::vector<T1> X;
+        std::vector<T1> V;
+        std::vector<T1> A;
         std::vector<T1> charge;
-        std::vector<T1> mass ;
+        std::vector<T1> mass;
 
         // ----- cell/node -----
-        size_t node_number = 0; // node_number = rho.size() / dimension
-        std::vector<T1> rho; // [ density0 @ node0, density1 @ node1, ... ]
-        //size_t global_edge_number ; // = node_number / 2
-        std::vector<T1> node;  // ( x0,y0,x1,y1,... )
-        std::vector<size_t> global_edge; // [( node0,node1 ), ( node2,node3 ), ... ]
-        std::vector<size_t> triangle_nodes; // [( node0,node1,node2 ), ( node3,node4,node5 ), ... ]
+        size_t node_number = 0;
+        std::vector<T1> rho;
+        std::vector<T1> node;
+        std::vector<size_t> global_edge;
+        std::vector<size_t> triangle_nodes;
 
         std::vector<size_t> fixed_boudary_node_list;
-        std::vector<T1> phi; // 對應 fixed_boudary_node_list 順序之固定邊界電位
-        
+        std::vector<T1> phi;
+
         // ----- edge -----
-        std::vector<size_t> periodic_edge_index_pairs ; // [( edge0,edge1 ), ( edge2,edge3 ), ... ]
-        std::vector<size_t> rebounce_edge_index_list ; // [ edge0, edge1, ... ]
-        
+        std::vector<size_t> periodic_edge_index_pairs;
+        std::vector<size_t> rebounce_edge_index_list;
 
         T1 virtual_box_padding_ratio = static_cast<T1>(0.1);
-        T1 boundary_padding_ratio = static_cast<T1>(1.0); // 週期與反射邊界雜湊表外擴比例
-        T1 in_cell_eps; // 三角形重心座標面積判定相對容許誤差
-        T1 jacobi_rtol = static_cast<T1>(0); // Jacobi 相對收斂門檻 (0 代表於 run() 自動預設)
-        T1 jacobi_atol = static_cast<T1>(0); // Jacobi 絕對收斂門檻 (0 代表於 run() 自動預設)
-        int32_t max_jacobi_iter = 0;         // Jacobi 最大迭代次數 (0 代表於 run() 自動預設)
-        int32_t jacobi_check_interval = 0;   // Jacobi 收斂檢查間隔 (0 代表於 run() 預設為 5)
-        std::string accelerate_type ;
-        
-        Pic();
-        ~Pic();
-        void run();
-    
+        T1 boundary_padding_ratio = static_cast<T1>(1.1);
+        T1 in_cell_eps;
+        T1 jacobi_max_res = static_cast<T1>(0);
+        T1 jacobi_omega = static_cast<T1>(0.8);
+        int32_t max_jacobi_iter = 0;
+        int32_t jacobi_check_interval = 0;
+        std::string accelerate_type;
+
+        bool PRINT_Particle_X = false;
+        bool PRINT_Particle_A = false;
+        bool PRINT_Particle_V = false;
+
+        bool PRINT_PHI = false;
+        bool PRINT_RHO = false;
+        bool PRINT_cell_E = false;
+
+        bool PRINT_LLVM_IR = false;
+
+        doggo_pipi();
+        ~doggo_pipi();
+        void doggo_pipi_run();
 };
 
-// This creates a concrete version of the class that castxml CAN see. 
-typedef Pic<double> Pic_double; 
-typedef Pic<float> Pic_float; 
-inline void __dummy_force_castxml(Pic_double dummy) {} 
-inline void __dummy_force_castxml(Pic_float dummy) {} 
+typedef doggo_pipi<double> Pic_double;
+typedef doggo_pipi<float> Pic_float;
+inline void __dummy_force_castxml(Pic_double dummy) { (void)dummy; }
+inline void __dummy_force_castxml(Pic_float dummy) { (void)dummy; }
 
 #endif // PIC_CLASS_H

@@ -72,7 +72,7 @@ namespace codegen::leapfrog {
         if (!fX.enable()) return;
 
         for (unsigned int i = 0; i < bufferSize; ++i) {
-            unsigned int j = 1 - i;
+            unsigned int j = (i + bufferSize - 1) % bufferSize;
             argsX[i].setX(X[i], X[j], V[j], fX);
             argsV[i].setV(V[i], V[j], A[i], fX);
         }
@@ -132,6 +132,18 @@ namespace codegen::leapfrog {
             std::vector<arg> args;
             std::array<unsigned int, 3> blocks;
             std::array<unsigned int, 3> threads;
+
+            acc() = default;
+            acc(
+                func fn_in,
+                std::vector<arg> args_in,
+                const std::array<unsigned int, 3>& blocks_in,
+                const std::array<unsigned int, 3>& threads_in
+            )
+                : fn(std::move(fn_in))
+                , args(std::move(args_in))
+                , blocks(blocks_in)
+                , threads(threads_in) {}
 
             acc(
                 CUmodule m,

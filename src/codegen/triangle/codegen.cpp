@@ -1,6 +1,7 @@
 #include "toolkit/triangle.h"
 #include "mapToLLVMtype.h"
 #include "loop.h"
+#include <cstdint>
 #include "codegen/triangle/codegen.h"
 
 

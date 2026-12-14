@@ -79,7 +79,9 @@ void create_block_barrier(llvm::IRBuilder<> &b) {
     if (triple.isNVPTX()) {
         llvm::FunctionType * fnTy = llvm::FunctionType::get(b.getVoidTy(), false);
         llvm::InlineAsm * ia = llvm::InlineAsm::get(fnTy, "bar.sync 0;", "~{memory}", /*hasSideEffects=*/true);
-        b.CreateCall(ia);
+        auto * call = b.CreateCall(ia);
+        call->addFnAttr(llvm::Attribute::Convergent);
+        call->addFnAttr(llvm::Attribute::NoDuplicate);
     }
     else if (triple.isAMDGPU()) {
         barrier_func = llvm::Intrinsic::getOrInsertDeclaration(&m, llvm::Intrinsic::amdgcn_s_barrier, {});

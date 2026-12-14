@@ -4,9 +4,14 @@
 
 > **Note:** This project is currently under active development and testing.
 
+![Two-Stream Instability](./doc/cat_eye_50.svg)
+
+Pipi is an adorable yellow Taiwan doggo who takes his duties of going on walkies, keeping watch over the house, and chasing the mailman very seriously!
+
 **Lib81256** is a GPU-based simulation repository that generates GPU kernels dynamically at runtime via LLVM IR for high execution efficiency.
 This is orchestrated through the CUDA Driver API using a multi-buffer pipeline, while a Python interface lowers the barrier to entry for simulation setup, testing, and analysis.
-Its core workflow is a 2D **Particle-in-Cell (PIC)** and **Finite Element Method (FEM)** solver for plasma physics and electromagnetic dynamics.
+
+Its core workflow, pipi, is a 2D **Particle-in-Cell (PIC)** and **Finite Element Method (FEM)** solver for plasma physics and electromagnetic dynamics.
 
 **Cross-Vendor GPU Modeling**: Currently, the execution pipeline targets NVIDIA GPUs. However, its unified LLVM IR kernel builders lower the barrier to expanding across additional GPU backends—such as AMD, SPIR-V, or custom accelerator targets—from a shared core engine.
 
@@ -46,5 +51,5 @@ source .venv/bin/activate
 make -j$(nproc)
 ```
 ## Example Usage
-See `test/unit/test.py` for a complete simulation and post-processing example.
+See `test/two_stream_instability/` for a complete simulation and post-processing example.
 

@@ -33,7 +33,9 @@ namespace codegen::boundary::generics {
 
         // Shared memory per block (X threads)
         auto block_x_threads = c0->threads_per_block[0];
-        auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(c0->m, b, block_x_threads);
+        auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(
+            c0->m, b, block_x_threads, c0->flagTy
+        );
 
         func_wall_struct<T1> g {
             .p0_ptr              = func->getArg(static_cast<unsigned>(ArgOrderEnum::P_X0)),
@@ -69,7 +71,7 @@ namespace codegen::boundary::generics {
 
         l00.prologue_func = [&](llvm::IRBuilder<>& builder) {
             auto slot_ptr = locker::thread_private_slot_ptr(builder, g.flag_sharedArray, g.sharedArrayTy, g.intTy);
-            locker::zero_shared_flag(builder, slot_ptr);
+            locker::zero_shared_flag(builder, slot_ptr, g.sharedArrayTy->getElementType());
         };
 
         auto* entry_bb = llvm::BasicBlock::Create(ctx, "entry", func);

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <vector>
@@ -42,11 +43,12 @@ namespace spatial_virtual_grid {
             if (points[i + 1] > max_y) max_y = points[i + 1];
         }
 
-        using T1 = std::decay_t<decltype(min_x)>;
+        using T1 = std::decay_t<decltype(min_x)>;            
         T1 d_x = max_x - min_x;
         T1 d_y = max_y - min_y;
-        d_x = (d_x > T1(1)) ? static_cast<T1>(0.1) : std::max(static_cast<T1>(d_x * T1(0.1)), static_cast<T1>(1.0e-3));
-        d_y = (d_y > T1(1)) ? static_cast<T1>(0.1) : std::max(static_cast<T1>(d_y * T1(0.1)), static_cast<T1>(1.0e-3));
+        
+        d_x = (d_x * T1(0.01)) ;
+        d_y = (d_y * T1(0.01)) ;
 
         min_x = min_x - d_x;
         min_y = min_y - d_y;
@@ -90,8 +92,18 @@ namespace spatial_virtual_grid {
 
     template<typename T1>
     void calculate_virtual_grid_size(std::vector<uint32_t>& virtual_grid_size, const size_t node_number);
+
     template<typename T1>
-    void validate_bucket_capacity(const csr_hash_class& edge_hash, const vGridConfig<T1>& config, std::array<myUint, 3>& boundary_threads, const unsigned int max_threads_z, const unsigned int max_threads_per_block);
+    void validate_bucket_capacity(
+        const csr_hash_class& edge_hash,
+        const vGridConfig<T1>& config,
+        std::array<myUint, 3>& boundary_threads,
+        std::array<myUint, 3>& boundary_blocks,
+        const unsigned int max_threads_z,
+        const unsigned int max_threads_per_block,
+        const std::string& message = "Virtual grid bucket capacity validation"
+    );
+
     template<typename T1>
     void validate_particle_step_size(
         const std::vector<T1>& X,
@@ -104,7 +116,8 @@ namespace spatial_virtual_grid {
         const std::vector<size_t>& triangle_nodes,
         const std::vector<T1>& nodes,
         double in_cell_eps = 1.0e-6,
-        double padding_ratio = 1.0
+        double padding_ratio = 1.0,
+        const std::string& message = "Initial particle CFL step validation"
     );
 } // namespace spatial_virtual_grid
 

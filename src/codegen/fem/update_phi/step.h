@@ -26,6 +26,7 @@ namespace codegen::fem::jacobi::update_phi::step {
         myUint unroll_N = 1;
         std::string func_name;
         llvm::Type * doubleType;
+        double omega = 1.0;
     };
 
     struct func : public codegen::DynamicFunc {
@@ -55,7 +56,6 @@ namespace codegen::fem::jacobi::update_phi::step {
 } // namespace codegen::fem::jacobi::update_phi::step
 
 namespace codegen::fem::jacobi::update_phi {
-    namespace ctep = step;
 }
 
 #endif // CODEGEN_FEM_JACOBI_UPDATE_PHI_STEP_H

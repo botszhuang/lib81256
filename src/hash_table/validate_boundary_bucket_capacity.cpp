@@ -14,9 +14,12 @@ void validate_bucket_capacity(
     const csr_hash_class& edge_hash,
     const spatial_virtual_grid::vGridConfig<T1>& config,
     std::array<myUint, 3>& threads,
+    std::array<myUint, 3>& blocks,
     const unsigned int max_threads_z,
-    const unsigned int max_threads_per_block
+    const unsigned int max_threads_per_block,
+    const std::string& message
 ) {
+  
     const auto& h_index = edge_hash.index;
     const size_t nx = config.num_cells_x;
     const size_t ny = config.num_cells_y;
@@ -44,14 +47,21 @@ void validate_bucket_capacity(
         throw std::runtime_error("Virtual Grid Error: no mesh elements registered in any bucket.");
     }
 
+    constexpr unsigned int CUDA_MAX_TPB         = 1024u;
     constexpr unsigned int CUDA_MAX_BLOCK_DIM_Z = 64u;
+
+    const unsigned int safe_max_z = std::max<unsigned int>(1u, max_threads_z);
+    const unsigned int safe_max_tpb = std::max<unsigned int>(
+        1u,
+        static_cast<unsigned int>(std::bit_floor(std::clamp<unsigned int>(max_threads_per_block, 1u, CUDA_MAX_TPB)))
+    );
     const unsigned int effective_max_z = std::min<unsigned int>(
-        std::max<unsigned int>(1u, max_threads_z),
-        std::min<unsigned int>(CUDA_MAX_BLOCK_DIM_Z, max_threads_per_block)
+        safe_max_z,
+        std::min<unsigned int>(CUDA_MAX_BLOCK_DIM_Z, safe_max_tpb)
     );
     const size_t required_z = std::bit_ceil(max_elems_in_bucket);
 
-    if (max_elems_in_bucket > effective_max_z || required_z > CUDA_MAX_BLOCK_DIM_Z) {
+    if (max_elems_in_bucket > effective_max_z || required_z > CUDA_MAX_BLOCK_DIM_Z || required_z > safe_max_tpb) {
         const double ratio = static_cast<double>(max_elems_in_bucket) / static_cast<double>(effective_max_z);
         const size_t scale = std::max<size_t>(2, static_cast<size_t>(std::ceil(std::sqrt(ratio)) + 0.5));
         throw std::runtime_error(
@@ -64,29 +74,59 @@ void validate_bucket_capacity(
 
     const unsigned int new_z = static_cast<unsigned int>(required_z);
 
-    constexpr unsigned int SAFE_TARGET_THREADS_PER_BLOCK = 256u;
-    const unsigned int target_block_threads = std::min<unsigned int>(
-        std::max<unsigned int>(1u, max_threads_per_block),
-        SAFE_TARGET_THREADS_PER_BLOCK
+    const size_t incoming_threads =
+        static_cast<size_t>(std::max<unsigned int>(1u, threads[0])) *
+        static_cast<size_t>(std::max<unsigned int>(1u, threads[1])) *
+        static_cast<size_t>(std::max<unsigned int>(1u, threads[2]));
+
+    const unsigned int new_x = std::max<unsigned int>(
+        1u,
+        static_cast<unsigned int>(std::bit_floor(incoming_threads / new_z))
     );
-    const unsigned int max_safe_x = std::max<unsigned int>(1u, target_block_threads / new_z);
 
-    unsigned int req_x = (threads[0] > 0) ? threads[0] : max_safe_x;
-    req_x = static_cast<unsigned int>(std::bit_floor(req_x));
-    if (req_x == 0) req_x = 1u;
+    threads = { new_x, 1u, new_z };
 
-    threads[0] = std::min<unsigned int>(req_x, max_safe_x);
-    threads[1] = 1u;
-    threads[2] = new_z;
-
+    const char* title = message.empty() ? "Virtual grid bucket capacity check" : message.c_str();
     std::printf(
-        "[Pass] Virtual grid [%zu, %zu] (dx=%.3e, dy=%.3e): peak bucket has %zu elements (<= %u). Configured block = [%u, 1, %u] (%u threads).\n",
+        "[Pass] %s\n"
+        "       Virtual grid     : [%zu, %zu] (dx=%.3e, dy=%.3e)\n"
+        "       Peak bucket      : %zu elements (<= %u)\n"
+        "       Configured grid  : [%u, 1, 1]\n"
+        "       Configured block : [%u, 1, %u]\n"
+        "------------------------------------------------------------------------------\n",
+        title,
         nx, ny, static_cast<double>(config.dx), static_cast<double>(config.dy),
-        max_elems_in_bucket, effective_max_z, threads[0], threads[2], threads[0] * threads[2]
+        max_elems_in_bucket, effective_max_z,
+        blocks[0],
+        threads[0], threads[2]
     );
 }
+/*
+template <typename T1>
+void validate_bucket_capacity(
+    const csr_hash_class& edge_hash,
+    const spatial_virtual_grid::vGridConfig<T1>& config,
+    std::array<myUint, 3>& threads,
+    const unsigned int max_threads_z,
+    const unsigned int max_threads_per_block,
+    const std::string& message
+) {
+    std::array<myUint, 3> dummy_blocks{1u, 1u, 1u};
+    validate_bucket_capacity(
+        edge_hash, config, threads, dummy_blocks,
+        max_threads_z, max_threads_per_block, message
+    );
+}*/
 
-template void validate_bucket_capacity<float>(const csr_hash_class&, const vGridConfig<float>&, std::array<myUint, 3>&, const unsigned int, const unsigned int);
-template void validate_bucket_capacity<double>(const csr_hash_class&, const vGridConfig<double>&, std::array<myUint, 3>&, const unsigned int, const unsigned int);
+template void validate_bucket_capacity<float>(
+    const csr_hash_class&, const vGridConfig<float>&,
+    std::array<myUint, 3>&, std::array<myUint, 3>&,
+    const unsigned int, const unsigned int, const std::string&
+);
+template void validate_bucket_capacity<double>(
+    const csr_hash_class&, const vGridConfig<double>&,
+    std::array<myUint, 3>&, std::array<myUint, 3>&,
+    const unsigned int, const unsigned int, const std::string&
+);
 
 } // namespace spatial_virtual_grid

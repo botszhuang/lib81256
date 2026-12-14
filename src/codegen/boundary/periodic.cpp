@@ -45,8 +45,7 @@ namespace codegen::boundary::periodic {
         auto p_hit_shifted   = b.CreateFAdd(p_hit, shift_vec, "p_hit_shifted");
 
         // 2. 對剩餘比例設最小安全下限，計算 new_p1 = p_hit_shifted + rem * v
-        constexpr double eps_rem_val = std::is_same_v<T1, float> ? 1.0e-4 : 1.0e-6;
-        auto eps_rem = llvm::ConstantFP::get(g_ptr->doubleTy, eps_rem_val);
+        auto eps_rem = llvm::ConstantFP::get(g_ptr->doubleTy, codegen::boundary::eps_rem_val<T1>);
         auto rem     = b.CreateBinaryIntrinsic(llvm::Intrinsic::maxnum, one_minus_t, eps_rem, nullptr, "rem_safe");
         auto rem_vec = b.CreateVectorSplat(2, rem, "rem_vec");
 
@@ -61,7 +60,7 @@ namespace codegen::boundary::periodic {
         // 3. new_p0 僅沿目標週期邊界的向內法向 (+vn * n_vec) 微推 1e-3 * rem，避免跳過角落第二面邊界
         auto n_vec        = get_n_vec(b, g_ptr, ba.w);
         auto vn           = codegen::vector::dot_product(b, ba.v, n_vec);
-        auto pos_nudge_fp = llvm::ConstantFP::get(g_ptr->doubleTy, 1.0e-3);
+        auto pos_nudge_fp = llvm::ConstantFP::get(g_ptr->doubleTy, codegen::boundary::pos_nudge);
         auto nudge_scal   = b.CreateFMul(pos_nudge_fp, b.CreateFMul(rem, vn), "nudge_scal");
         auto nudge_vec    = b.CreateVectorSplat(2, nudge_scal, "nudge_vec");
 

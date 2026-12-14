@@ -1,180 +1,228 @@
 #include "run.h"
+#include "pic_args.h"
+#include <cmath>
 #include <stdexcept>
 
 namespace pic {
 
 template <typename T1>
-void run(Pic<T1> &g0, spatial_virtual_grid::vGridConfig<T1> &config, std::string ptxCode) {
-    (void)config;
+void run(doggo_pipi<T1> &g0, spatial_virtual_grid::vGridConfig<T1> &config, std::string ptxCode) {
+
     std::error_code dir_ec;
     std::filesystem::create_directories(g0.output_dir, dir_ec);
     if (dir_ec) {
         throw std::runtime_error("Failed to create output directory '" + g0.output_dir + "': " + dir_ec.message());
     }
     ::pic_func::AsyncPrintStatus io_status;
-    printf("\n--- GPU:runing the task ---\n");
+    printf("\n--- GPU: running the task ---\n");
 
-    
-    CUmodule m;
-    CUdevice dev;
-    CUcontext ctx;
-    CUstream stream_Calc;
-    CUstream stream_copy;
-    CUstream stream_print;
+    args<T1> a(g0, ptxCode, config);
 
     CHECK_CUDA(cuInit(0));
-    CHECK_CUDA(cuDeviceGet(&dev, 0));
-    CHECK_CUDA(cuDevicePrimaryCtxRetain(&ctx, dev));
-    CHECK_CUDA(cuCtxSetCurrent(ctx));
+    CHECK_CUDA(cuDeviceGet(&a.dev, 0));
+    CHECK_CUDA(cuDevicePrimaryCtxRetain(&a.ctx, a.dev));
+    CHECK_CUDA(cuCtxSetCurrent(a.ctx));
 
-    Run_NV_JIT_Compiler(m, ptxCode);
+    Run_NV_JIT_Compiler(a.m, ptxCode);
+    stream::init(a);
 
-    CUdeviceptr d_nodes = 0;
-    CUdeviceptr d_triangle_nodes = 0;
-    init_const_dev_with_vec(d_nodes,          g0.node);
-    init_const_dev_with_vec(d_triangle_nodes, g0.triangle_nodes);
+    const bool has_cells     = !a.c0.triangle_nodes.empty();
+    const bool has_nodes     = ((a.c0.free_node_number > 0) && (!a.c0.node.empty()));
+    const bool has_particles = (a.c0.particle_number > 0);
+    const bool has_periodic  = !a.c0.periodic_edge_node_list.empty();
+    const bool has_rebounce  = !a.c0.rebounce_edge_node_list.empty();
+    const bool has_boundary  = (has_periodic || has_rebounce);
+    const bool has_colors    = !a.c0.periodic_node_color.empty();
+    const bool has_fixed_bc  = (a.c0.fixed_node_number > 0);
+    const bool has_rho       = (has_particles || has_nodes);
+    const bool has_phi       = (has_nodes || !a.c0.phi.empty());
 
-    api::streamCreate(stream_Calc,  CU_STREAM_NON_BLOCKING);
-    api::streamCreate(stream_copy,  CU_STREAM_NON_BLOCKING);
-    api::streamCreate(stream_print, CU_STREAM_NON_BLOCKING);
-
-    const int max_jacobi_iter = (g0.max_jacobi_iter > 0) ? g0.max_jacobi_iter : 2000;
-    const int check_interval  = (g0.jacobi_check_interval > 0) ? g0.jacobi_check_interval : 5;
-
-    // ---------- 1. rho 初始化 ----------
-    ::rho::arg<T1> rho_buf(g0, step, stream_Calc, stream_copy, stream_print);
-
-    const auto color_size = g0.periodic_node_color.size();
-    std::vector<CUdeviceptr> d_periodic_node_color_indices(color_size, 0);
-    for (std::size_t c = 0; c < color_size; ++c) {
-        init_const_dev_with_vec(d_periodic_node_color_indices[c], g0.periodic_node_color[c].index_list);
+    // ---------- 1. 網格、場與粒子資料緩衝區初始化 ----------
+    // ---------- 1.1. Constant ----------
+    if (has_cells) {
+        variable::init_cell_N(a);
+        variable::init_triangle_nodes_id(a);
+        variable::init_triangle_cell_hash(a);
+    }
+    if (has_nodes) {  variable::init_nodes(a);  }
+    if (has_periodic) {
+        variable::init_periodic_edges(a);
+        variable::init_periodic_node_list(a);
+        variable::init_periodic_shift_table(a);
+        variable::init_periodic_edge_hash(a);
+    }
+    if (has_rebounce) {
+        variable::init_rebounce_element_node_list(a);
+        variable::init_rebounce_edge_hash(a);
     }
 
-    // ---------- 2. FEM 模組初始化 ----------
-    ::fem::run::arg<T1> fem(
-        m, g0, d_triangle_nodes, d_nodes, rho_buf.d.data(),
-        d_periodic_node_color_indices, step,
-        max_jacobi_iter, check_interval,
-        stream_Calc, stream_copy, stream_print
-    );
+    // ---------- 1.2. Variable ----------
+    if (has_rho)       { variable::init::rho(a); }
+    if (has_phi)       { variable::init::phi(a); }
+    if (has_fixed_bc)  { variable::init::phi_fixed_boundary(a); }
+    if (has_nodes)     { variable::init::cell_E_vec(a); }
+    if (has_particles) { variable::init::particle_profile(a); }
 
-    // ---------- 2. 粒子模組初始化 (內部若 particle_number == 0 自動略過) ----------
-    ParticleRuntime<T1> prt(
-        m, g0, d_triangle_nodes, d_nodes, rho_buf, fem,
-        d_periodic_node_color_indices,
-        stream_Calc, stream_copy, stream_print
-    );
-
-    auto enqueue_field_outputs = [&](unsigned int buf_idx, size_t step_label) {
-        queue::copy(rho_buf.h[buf_idx],         stream_copy, rho_buf.event[buf_idx]);
-        queue::copy(fem.phi_buffer[buf_idx],    stream_copy, fem.phi_event[buf_idx]);
-        queue::copy(fem.cell_E_buffer[buf_idx], stream_copy, fem.cell_E_event[buf_idx]);
-
-        queue::print<T1>(g0, rho_buf.h[buf_idx],         "rho",    step_label, stream_print, rho_buf.event[buf_idx],    io_status, g0.node_number, 1);
-        queue::print<T1>(g0, fem.phi_buffer[buf_idx],    "phi",    step_label, stream_print, fem.phi_event[buf_idx],    io_status, g0.node_number, 1);
-        queue::print<T1>(g0, fem.cell_E_buffer[buf_idx], "cell_E", step_label, stream_print, fem.cell_E_event[buf_idx], io_status, fem.cell_N, g0.dimension);
-    };
-
-    auto particle_outputs = [&](unsigned int buf_idx, size_t step_label) {
-        queue::copy(prt.p.X_buffer[buf_idx], stream_copy, prt.p.X_event[buf_idx]);
-        queue::copy(prt.p.A_buffer[buf_idx], stream_copy, prt.p.A_event[buf_idx]);
-        queue::copy(prt.p.V_buffer[buf_idx], stream_copy, prt.p.V_event[buf_idx]);
-
-        queue::print<T1>(g0, prt.p.X_buffer[buf_idx], "X", step_label, stream_print, prt.p.X_event[buf_idx], io_status);
-        queue::print<T1>(g0, prt.p.A_buffer[buf_idx], "A", step_label, stream_print, prt.p.A_event[buf_idx], io_status);
-        queue::print<T1>(g0, prt.p.V_buffer[buf_idx], "V", step_label, stream_print, prt.p.V_event[buf_idx], io_status);
-    };
-
-    // ---------- 3 & 4. 初始場與主時間迴圈 ----------
-    if (prt.active) {
-        init_leapfrog<T1>(
-            g0,
-            prt.p.X_buffer.data(), prt.p.V_buffer.data(), prt.p.A_buffer.data(),
-            rho_buf, prt.edge, fem,
-            prt.p.X_event[0], prt.p.V_event[0], prt.p.A_event[0],
-            stream_Calc, stream_copy, stream_print,
-            prt.V0_f, *prt.A_f, io_status
-        );
-
-        for (unsigned int l = 1, i = 1; l <= g0.loop_N; ++l) {
-            const unsigned int j = (step - 1) - i;
-
-            api::streamWaitEvent(stream_Calc, prt.p.X_event[j].copy, 0);
-            queue::calc(prt.X_f, prt.X_args[i].args, g0.blocks, g0.threads, stream_Calc, prt.p.X_event[i]);
-
-            api::streamWaitEvent(stream_Calc, rho_buf.event[i].copy, 0);
-            api::memsetZero(rho_buf.h[i].d, rho_buf.h[i].bytes, stream_Calc);
-
-            api::streamWaitEvent(stream_Calc, prt.p.V_event[j].copy, 0);
-            prt.edge.apply_boundary(i, stream_Calc);
-            prt.edge.deposit_density(i, stream_Calc);
-            api::eventRecord(rho_buf.event[i].calc, stream_Calc);
-
-            api::streamWaitEvent(stream_Calc, fem.phi_event[i].copy,    0);
-            api::streamWaitEvent(stream_Calc, fem.phi_event[j].copy,    0);
-            api::streamWaitEvent(stream_Calc, fem.cell_E_event[i].copy, 0);
-            fem.calculate_E(i, stream_Calc);
-            api::eventRecord(fem.phi_event[i].calc,    stream_Calc);
-            api::eventRecord(fem.cell_E_event[i].calc, stream_Calc);
-
-            api::streamWaitEvent(stream_Calc, prt.p.A_event[i].copy, 0);
-            api::memsetZero(prt.p.A_buffer[i].d, prt.p.A_buffer[i].bytes, stream_Calc);
-            auto acc_f      = prt.A_f->func();
-            auto acc_args_i = prt.A_f->args(i);
-            queue::calc(acc_f,   acc_args_i,         prt.A_f->blocks(), prt.A_f->threads(), stream_Calc, prt.p.A_event[i]);
-            queue::calc(prt.X_f, prt.V_args[i].args, g0.blocks,         g0.threads,         stream_Calc, prt.p.V_event[i]);
-
-            if (l % g0.print_interval == 0) {
-                printf("Loop:% 5i\n", l);
-
-                particle_outputs(i, l);
-                enqueue_field_outputs(i, l);
-            }
-            i = (i + 1) % step;
+    // ---------- 2. 各模組 Setup (配置專屬 memory + 載入 kernel func) ----------
+    if (has_nodes) { fem::init::setup(a); }
+    if (has_particles && a.c0.has_background_Q0) { subtract_Q0::init::setup(a); }
+    if (has_colors) {
+        periodic_sum::color::init(a);
+        if (has_rho)   { periodic_sum::rho::init::setup(a); }
+        if (has_nodes) {
+            periodic_sum::res::init::setup(a);
+            periodic_sum::diag::init::setup(a);
         }
-    } else {
+    }
+    if (has_particles) {
+        leapfrog::init::setup(a);
+        weight::init::setup(a);
+        acc::init::setup(a);
+        if (has_boundary) { boundary::cross_flag::init(a, 1); }
+        if (has_periodic) { boundary::periodic::init::setup(a); }
+        if (has_rebounce) { boundary::rebounce::init::setup(a); }
+    }
+
+    // ---------- 3. 統一綁定 Kernel Args ----------
+    if (has_nodes) { fem::init::args(a); }
+    if (has_colors) {
+        if (has_rho)   { periodic_sum::rho::init::args(a); }
+        if (has_nodes) {
+            periodic_sum::res::init::args(a);
+            periodic_sum::diag::init::args(a);
+        }
+    }
+    if (has_particles) {
+        leapfrog::init::args(a);
+        weight::init::args(a);
+        acc::init::args(a);
+        if (has_periodic) { boundary::periodic::init::args(a, 0); }
+        if (has_rebounce) { boundary::rebounce::init::args(a, 0); }
+    }
+    // ---------- 3.5. 靜態預處理 (LSM / diag / V01V02 / 週期對角合併) ----------
+    if (has_nodes) {
+        fem::static_pre_process(a);
+        if (has_colors) {
+            periodic_sum::diag::launch(a);
+        }
+    }
+
+    if (has_particles && a.c0.has_background_Q0) { subtract_Q0::init::args(a); }
+
+    api::streamSynchronize(*a.stream_Calc);
+
+    // ---------- 4. 初始場與主時間迴圈 ----------
+    CUstream &stream_Calc = *a.stream_Calc;
+
+    if (has_particles) {
+        auto &pipeline = a.pipeline;
+        auto &print_F  = a.print_pipeline;
+
+        build_a_print_pipeline(a);
+
+        // --- Step 0 (初始半步 V^{1/2} 與第 0 步輸出) ---
+        build_a_pipeline(a, 0);
+        for (auto &p : pipeline) { p(a, 0); }
+        for (auto &p : print_F)  { p(a, 0, 0, io_status); }
+
+        // --- Step 1 .. loop_N (常規 Leapfrog 主時間迴圈) ---
+        build_a_pipeline(a, 1);
+        for (unsigned int l = 1, i = 1; l <= a.c0.loop_N; ++l) {
+           
+            for (auto &simulation : pipeline) { simulation(a, i); }
+
+            if (l % a.c0.print_interval == 0) {
+                for (auto &print_data : print_F) {  print_data(a, i, l, io_status);}
+                }
+
+            i = (i + 1) % a.step;
+        }
+    } else if (has_nodes) {
         constexpr unsigned int i = 0;
-        api::streamWaitEvent(stream_Calc, rho_buf.event[i].copy,    0);
-        api::memsetZero(rho_buf.h[i].d, rho_buf.h[i].bytes, stream_Calc);
-        api::eventRecord(rho_buf.event[i].calc, stream_Calc);
+        build_a_print_pipeline(a);
 
-        api::streamWaitEvent(stream_Calc, fem.phi_event[i].copy,    0);
-        api::streamWaitEvent(stream_Calc, fem.cell_E_event[i].copy, 0);
-        fem.calculate_E(i, stream_Calc);
-        api::eventRecord(fem.phi_event[i].calc,    stream_Calc);
-        api::eventRecord(fem.cell_E_event[i].calc, stream_Calc);
+        api::streamWaitEvent(stream_Calc, a.rho->copy_event, 0);
+        api::memsetZero(a.rho->d, a.rho->bytes, stream_Calc);
+        api::eventRecord(a.rho->calc_event, stream_Calc);
 
-        enqueue_field_outputs(i, 0);
+        api::streamWaitEvent(stream_Calc, a.phi->copy_event,         0);
+        api::streamWaitEvent(stream_Calc, (*a.cell_E)[i].copy_event, 0);
+        fem::solve_fem_and_E(a, i);
+        api::eventRecord(a.phi->calc_event,         stream_Calc);
+        api::eventRecord((*a.cell_E)[i].calc_event, stream_Calc);
+
+        for (auto &p : a.print_pipeline) {
+            p(a, i, 0, io_status);
+        }
     }
 
     // ---------- 5. 統一同步與釋放資源 ----------
     std::puts("... Waiting for background prints ...");
-    api::streamSynchronize(stream_Calc);
-    api::streamSynchronize(stream_copy);
-    api::streamSynchronize(stream_print);
+    stream::sync(a);
+    api::ctxSynchronize();
 
-    prt.free    (stream_Calc, stream_copy, stream_print);
-    for (auto& d_ptr : d_periodic_node_color_indices) { if (d_ptr) { api::memFree(d_ptr); d_ptr = 0; } }
-    rho_buf.free(stream_Calc, stream_copy, stream_print);
-    fem.free    (stream_Calc, stream_copy, stream_print);
+    if (has_particles) {
+        acc::free::execute(a);
+        if (has_rebounce) { boundary::rebounce::free::execute(a); }
+        if (has_periodic) { boundary::periodic::free::execute(a); }
+        if (has_boundary) { boundary::cross_flag::free(a); }
+        if (a.c0.has_background_Q0) { subtract_Q0::free::execute(a); }
+        weight::free::execute(a);
+        leapfrog::free::execute(a);
+        variable::free::particle_profile(a);
+    }
 
-    api::streamDestroy(stream_Calc);
-    api::streamDestroy(stream_copy);
-    api::streamDestroy(stream_print);
+    if (has_colors) {
+        if (has_nodes) {
+            periodic_sum::diag::free::execute(a);
+            periodic_sum::res::free::execute(a);
+        }
+        if (has_rho) {
+            periodic_sum::rho::free::execute(a);
+        }
+        periodic_sum::color::free(a);
+    }
 
-    std::puts("... cuModuleUnload ...");
-    CHECK_CUDA(cuModuleUnload(m));
+    if (has_nodes) {
+        fem::free::execute(a);
+        variable::free::cell_E_vec(a);
+        variable::free_nodes(a);
+    }
+    if (has_phi) {
+        variable::free::phi(a);
+    }
+    if (has_rho) {
+        variable::free::rho(a);
+    }
 
-    if (d_triangle_nodes) api::memFree(d_triangle_nodes);
-    if (d_nodes) api::memFree(d_nodes);
+    if (has_rebounce) {
+        variable::free_rebounce_edge_hash(a);
+        variable::free_rebounce_element_node_list(a);
+    }
+    if (has_periodic) {
+        variable::free_periodic_edge_hash(a);
+        variable::free_periodic_shift_table(a);
+        variable::free_periodic_node_list(a);
+        variable::free_periodic_edges(a);
+    }
+    if (has_cells) {
+        variable::free_triangle_cell_hash(a);
+        variable::free_triangle_nodes_id(a);
+        variable::free_cell_N(a);
+    }
 
-    CHECK_CUDA(cuDevicePrimaryCtxRelease(dev));
-    std::puts("... cuDevicePrimaryCtxRelease ...");
+
+
+    stream::free(a);
+    (void)cuModuleUnload(a.m);
+    a.m = nullptr;
+    (void)cuDevicePrimaryCtxRelease(a.dev);
+    a.ctx = nullptr;
 
     io_status.rethrow_if_error();
 }
 
-template void run<double>(Pic<double>&, spatial_virtual_grid::vGridConfig<double>&, std::string);
-template void run<float>(Pic<float>&, spatial_virtual_grid::vGridConfig<float>&, std::string);
+template void run<double>(doggo_pipi<double> &, spatial_virtual_grid::vGridConfig<double> &, std::string);
+template void run<float>(doggo_pipi<float> &, spatial_virtual_grid::vGridConfig<float> &, std::string);
 
 } // namespace pic

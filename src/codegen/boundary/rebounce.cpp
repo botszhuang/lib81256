@@ -80,8 +80,7 @@ namespace codegen::boundary::rebounce {
         );
 
         // 3. 對剩餘比例設最小安全下限，防止 t = 1 時粒子停在牆線上於下一步誤觸 t = 0
-        constexpr double eps_rem_val = std::is_same_v<T1, float> ? 1.0e-4 : 1.0e-6;
-        auto eps_rem = llvm::ConstantFP::get(g_ptr->doubleTy, eps_rem_val);
+        auto eps_rem = llvm::ConstantFP::get(g_ptr->doubleTy, codegen::boundary::eps_rem_val<T1>);
         auto rem     = b.CreateBinaryIntrinsic(llvm::Intrinsic::maxnum, one_minus_t, eps_rem, nullptr, "rem_safe");
         auto rem_vec = b.CreateVectorSplat(2, rem, "rem_vec");
 
@@ -95,7 +94,7 @@ namespace codegen::boundary::rebounce {
         );
 
         // 4. p0_new 僅沿第一面牆的向內法向 (-vn * n_vec) 微推 1e-3 * rem，不損失切向距離，確保角落第二面牆精準命中
-        auto neg_nudge_fp = llvm::ConstantFP::get(g_ptr->doubleTy, -1.0e-3);
+        auto neg_nudge_fp = llvm::ConstantFP::get(g_ptr->doubleTy, -(codegen::boundary::pos_nudge));
         auto nudge_scal   = b.CreateFMul(neg_nudge_fp, b.CreateFMul(rem, vn), "nudge_scal");
         auto nudge_vec    = b.CreateVectorSplat(2, nudge_scal, "nudge_vec");
         auto p0_new       = b.CreateIntrinsic(

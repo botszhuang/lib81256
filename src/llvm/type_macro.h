@@ -9,6 +9,8 @@
 #define myInt int
 #define myUint unsigned int
 
+using threadTy = std::array<unsigned int, 3>;
+
 #define voidType(b)    (b.getVoidTy())
 #define global_memory_ptr(b) (b.getPtrTy(1))
 #define shared_memory_ptr(b) (b.getPtrTy(3))

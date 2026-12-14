@@ -37,10 +37,11 @@ namespace codegen::weight {
         llvm::Value * a012 ,
         auto epsilon_number
     ) {
+        // inside : | ABC - a012 | / ABC < epsilon
         auto dA_a = b.CreateFSub ( ABC , a012 ) ;
         auto dA_norm = b.CreateFDiv ( dA_a , ABC ,"dA" ) ;
         auto fabs_dA = b.CreateUnaryIntrinsic(llvm::Intrinsic::fabs, dA_norm );
-        auto epsilon = llvm::ConstantFP::get(ABC->getType(), static_cast<double>(epsilon_number));
+        auto epsilon = llvm::ConstantFP::get(ABC->getType(), epsilon_number);
 
         return b.CreateFCmpOLT(fabs_dA, epsilon, "is_inside_triangle");
     }
@@ -53,7 +54,7 @@ namespace codegen::weight {
         auto p1_grid_index = spatial_virtual_grid::llvm_ir::compute_grid_index(b, p1, g->config, g->doubleTy, g->intTy);
 
         auto raw_thread_id_z = get_threadId_z(b, gpu);
-        auto z_ext = b.CreateZExtOrTrunc(raw_thread_id_z, g->intTy, "z_ext");
+        auto z_ext = ( raw_thread_id_z->getType() == g->intTy ) ? raw_thread_id_z : b.CreateZExtOrTrunc(raw_thread_id_z, g->intTy, "z_ext");
 
         const auto &DL = m->getDataLayout();
         auto intVec2 = llvm::FixedVectorType::get(g->intTy, 2);
@@ -97,9 +98,9 @@ namespace codegen::weight {
         auto a012 = sum_3_vars(b, a0, a1, a2);
         auto is_in_cell = is_inside_triangle(b, ABC, a012, epsilon_number);
 
-        auto b0 = b.CreateFDiv(a0, ABC, "b0");
-        auto b1 = b.CreateFDiv(a1, ABC, "b1");
-        auto b2 = b.CreateFDiv(a2, ABC, "b2");
+        auto b0 = b.CreateFDiv(a0, a012, "b0");
+        auto b1 = b.CreateFDiv(a1, a012, "b1");
+        auto b2 = b.CreateFDiv(a2, a012, "b2");
 
         return std::make_tuple(is_in_cell, vertex_indices, b0, b1, b2);
     }
@@ -145,7 +146,7 @@ namespace codegen::weight {
     }
 
     template <typename T1>
-    void func1(llvm::IRBuilder<> &b, func_struct<T1> *g, llvm::Value * idx) {
+    inline void func1(llvm::IRBuilder<> &b, func_struct<T1> *g, llvm::Value * idx) {
         auto &ctx = b.getContext();
         auto current_func = b.GetInsertBlock()->getParent();
         auto m = current_func->getParent();
@@ -167,10 +168,12 @@ namespace codegen::weight {
             b.CreateCondBr(is_p_in_cell, is_first_bb, merge_bb);
 
         b.SetInsertPoint(is_first_bb);
-            auto shared_flag_ptr_i32 = locker::thread_private_slot_ptr(
+            auto shared_flag_ptr = locker::thread_private_slot_ptr(
                 b, g->flag_sharedArray, g->sharedArrayTy, g->intTy
             );
-            auto is_first = locker::try_claim_element(b, shared_flag_ptr_i32, idx);
+            auto is_first = locker::try_claim_element(
+                b, shared_flag_ptr, idx, g->sharedArrayTy->getElementType()
+            );
             b.CreateCondBr(is_first, gather_rho_bb, merge_bb);
 
         b.SetInsertPoint(gather_rho_bb);
@@ -182,11 +185,13 @@ namespace codegen::weight {
     }
 
     template <typename T1>
-    auto weight_codegen(llvm::IRBuilder<> &b, llvm::Function *func, vars<T1>* c0) {
+    inline auto weight_codegen(llvm::IRBuilder<> &b, llvm::Function *func, vars<T1>* c0) {
         using A = argOrder;
 
         auto block_x_threads = c0->threads_per_block[0];
-        auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(c0->m, b, block_x_threads);
+        auto [flag_sharedArray, sharedArrayTy] = locker::init_shared_flag(
+            c0->m, b, block_x_threads, c0->flagTy
+        );
 
         func_struct<T1> g {
             .p1_ptr              = func->getArg(static_cast<unsigned>(A::P_X1)),
@@ -220,7 +225,7 @@ namespace codegen::weight {
             },
             .prologue_func = [g](llvm::IRBuilder<> &builder) {
                 auto slot_ptr = locker::thread_private_slot_ptr(builder, g.flag_sharedArray, g.sharedArrayTy, g.intTy);
-                locker::zero_shared_flag(builder, slot_ptr);
+                locker::zero_shared_flag(builder, slot_ptr, g.sharedArrayTy->getElementType());
             },
             .sync_per_iter = true
         };
@@ -231,3 +236,4 @@ namespace codegen::weight {
 } // namespace codegen::weight
 
 #endif // CODEGEN_WEIGHT_WEIGHT_H
+    
